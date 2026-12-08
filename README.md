@@ -105,3 +105,23 @@ ask("刚才的测试代号是什么？", sid)
 本机已完成的这次 MiMo 评测调用了 7 次工具，两项检查均通过。[单题实测结果](../outputs/opencode-6bdbc26_1-20261208T085710Z-53a01e4a35/result.json)
 
 需要对照 Codex 基线时，可在已配置 Codex CLI 的环境中运行 `./scripts/eva/evaluate_codex.py`。它使用 Codex CLI 的模型配置，评估同一道 dev 题并复用相同的 AppWorld 评分流程。
+
+### 用 OpenCode 和 MiMo 评估完整 dev 集
+
+在 `/host/MADA` 下运行以下命令。脚本读取 `appworld/data/datasets/dev.txt`，为每道题启动独立环境，统一开放所有 AppWorld MCP 应用。默认同时运行 4 道题，`--timeout` 控制每道题的 OpenCode 运行时限（秒）。
+
+```bash
+./scripts/eva/evaluate_opencode_dev.py --jobs 4 --timeout 900
+```
+
+终端会打印本次 `outputs/opencode-dev-*/` 路径。`summary.json` 随任务完成更新，`<task_id>/` 保存会话、答案和官方评分，`logs/<task_id>.log` 保存运行日志。全部任务结束后，汇总给出任务完成率和场景完成率。一个场景的所有变体都通过才计为完成。执行错误单独列为 `error`，计算完成率时计入总数。退出码 `0` 表示全部通过，`1` 表示有评分未通过，`2` 表示有执行错误。
+
+### 用 Codex 评估完整 dev 集
+
+在 `/host/MADA` 下运行以下命令。Codex 使用本机 CLI 的登录和模型提供方，与 OpenCode 共用 dev 任务清单、AppWorld 工具范围、题目提示和评分流程。`--model` 和 `--reasoning-effort` 均可省略，省略时使用 CLI 配置。
+
+```bash
+./scripts/eva/evaluate_codex_dev.py --jobs 8 --timeout 900 --model gpt-6.2-astra --reasoning-effort xhigh
+```
+
+本次输出位于 `outputs/codex-dev-*/`。查看 `summary.json` 获取汇总和逐题状态，查看 `<task_id>/codex.jsonl` 回溯 Codex 工具调用。

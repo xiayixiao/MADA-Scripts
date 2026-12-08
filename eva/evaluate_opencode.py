@@ -136,6 +136,7 @@ def main():
     parser.add_argument("--base-url", default=os.environ.get("BASE_URL") or
                         f"http://127.0.0.1:{os.environ.get('PORT', '19000')}/v1")
     parser.add_argument("--timeout", type=int, default=900, help="Agent timeout in seconds")
+    parser.add_argument("--output-dir", type=Path, help="New directory for this task's artifacts")
     options = parser.parse_args()
     if options.timeout <= 0:
         parser.error("--timeout must be positive")
@@ -151,7 +152,7 @@ def main():
         parser.error(f"Unknown AppWorld apps: {', '.join(sorted(unknown))}")
     apps = list(dict.fromkeys(["supervisor", *apps]))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    output = MADA / "outputs" / f"opencode-{options.task_id}-{stamp}-{uuid4().hex[:10]}"
+    output = (options.output_dir or MADA / "outputs" / f"opencode-{options.task_id}-{stamp}-{uuid4().hex[:10]}").resolve()
     output.mkdir(parents=True, mode=0o750)
     print(f"Output: {output}", flush=True)
     result = dict(task_id=options.task_id, split=options.split, model=options.model,

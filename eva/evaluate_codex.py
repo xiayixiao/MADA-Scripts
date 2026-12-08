@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate Codex on AppWorld dev task 6bdbc26_1 (Spotify artist follower count).
+"""Evaluate Codex on one AppWorld dev task (default: 6bdbc26_1, Spotify).
 
 In the MADA container, run /host/MADA/scripts/eva/evaluate_codex.py.
 The runtime lives under /opt/mada and outputs are grouped under MADA/outputs.
@@ -97,7 +97,7 @@ def local_server(app, log_path, http):
             process.join()
 
 
-def run_codex(codex, api_url, root, workdir, output, prompt, options):
+def run_codex(codex, api_url, root, workdir, output, prompt, options, apps):
     # Only this invocation gets the benchmark tools. Keep the user's model provider and login.
     with (output / "codex.stderr.log").open("w") as err:
         listing = subprocess.run(
@@ -111,7 +111,7 @@ def run_codex(codex, api_url, root, workdir, output, prompt, options):
     prefix = f"mcp_servers.{SERVER_NAME}"
     mcp_args = [
         "-m", "appworld.serve._mcp", "stdio", "--remote-apis-url", api_url,
-        "--app-names", "supervisor,spotify", "--output-type", "content_only",
+        "--app-names", ",".join(apps), "--output-type", "content_only",
     ]
     overrides += [
         f"{prefix}.command={json.dumps(str(PYTHON))}", f"{prefix}.args={json.dumps(mcp_args)}",
@@ -121,7 +121,11 @@ def run_codex(codex, api_url, root, workdir, output, prompt, options):
         f"{prefix}.enabled=true", f"{prefix}.required=true", f"{prefix}.startup_timeout_sec=60",
         f'{prefix}.default_tools_approval_mode="approve"',
         "features.shell_tool=false", "features.apps=false", 'web_search="disabled"',
+        "features.multi_agent=false", "features.multi_agent_v2=false",
+        "features.image_generation=false", "features.plugins=false",
     ]
+    if options.reasoning_effort:
+        overrides.append(f"model_reasoning_effort={json.dumps(options.reasoning_effort)}")
     cmd = [
         codex, "exec", "--skip-git-repo-check", "--sandbox", "read-only", "--json",
         "--output-last-message", str(output / "answer.txt"),
@@ -149,20 +153,39 @@ def run_codex(codex, api_url, root, workdir, output, prompt, options):
             except subprocess.TimeoutExpired:
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
+    calls = set()
+    finished = False
+    with (output / "codex.jsonl").open() as events:
+        for line in events:
+            event = json.loads(line)
+            if event["type"] == "turn.failed":
+                raise RuntimeError(f"Codex turn failed: {event.get('error')}")
+            if event["type"] == "turn.completed":
+                finished = True
+            if event["type"] != "item.completed":
+                continue
+            item = event["item"]
+            if item["type"] == "mcp_tool_call":
+                if item["server"] != SERVER_NAME:
+                    raise RuntimeError(f"Unexpected MCP server: {item['server']}")
+                calls.add(item["id"])
+            elif item["type"] in {"command_execution", "file_change", "web_search", "collab_tool_call"}:
+                raise RuntimeError(f"Unexpected tool in AppWorld evaluation: {item['type']}")
+    if not finished:
+        raise RuntimeError("No completed Codex turn; see codex.jsonl")
+    return len(calls)
 
 
-def evaluate(options, output, scratch):
+def evaluate(options, output, scratch, apps, result):
     codex = shutil.which("codex")
     if not codex:
         raise RuntimeError("codex was not found on PATH.")
-    if TASK_ID not in (DATA / "datasets/dev.txt").read_text().splitlines():
-        raise RuntimeError(f"Task {TASK_ID} is missing from the installed dev split.")
     ensure_mcp(options.install_mcp, scratch, output)
 
     def run_agent(api, root, workdir, prompt):
-        run_codex(codex, api, root, workdir, output, prompt, options)
+        result["tool_calls"] = run_codex(codex, api, root, workdir, output, prompt, options, apps)
 
-    return evaluate_task(TASK_ID, output, scratch, run_agent)
+    return evaluate_task(options.task_id, output, scratch, run_agent)
 
 
 def evaluate_task(task_id, output, scratch, run_agent):
@@ -214,23 +237,37 @@ def evaluate_task(task_id, output, scratch, run_agent):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task-id", default=TASK_ID, help="Task ID in the installed dev split")
+    parser.add_argument("--apps", help="Comma-separated AppWorld apps; supervisor is always enabled")
+    parser.add_argument("--output-dir", type=Path, help="New directory for this task's artifacts")
     parser.add_argument("--model", help="Codex model name (default: your CLI configuration)")
+    parser.add_argument("--reasoning-effort", help="Override the Codex CLI reasoning effort")
     parser.add_argument("--timeout", type=int, default=900, help="Codex timeout in seconds")
     parser.add_argument("--install-mcp", action="store_true", help="Install the SDK if missing")
     options = parser.parse_args()
     if options.timeout <= 0:
         parser.error("--timeout must be positive")
-    outputs = MADA / "outputs"
-    outputs.mkdir(exist_ok=True)
+    if options.task_id not in (DATA / "datasets/dev.txt").read_text().splitlines():
+        parser.error(f"{options.task_id!r} is not in the installed dev split")
+    from appworld.serve._mcp import DEFAULT_APP_NAMES
+
+    apps = ["spotify"] if options.task_id == TASK_ID else list(DEFAULT_APP_NAMES)
+    if options.apps is not None:
+        apps = [name.strip() for name in options.apps.split(",") if name.strip()]
+    unknown = set(apps) - set(DEFAULT_APP_NAMES)
+    if unknown:
+        parser.error(f"Unknown AppWorld apps: {', '.join(sorted(unknown))}")
+    apps = list(dict.fromkeys(["supervisor", *apps]))
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    # Persistent results inherit the host output directory's group; scratch stays private.
-    output = outputs / f"codex-{TASK_ID}-{timestamp}-{uuid4().hex}"
-    output.mkdir(mode=0o750)
+    output = options.output_dir or MADA / "outputs" / f"codex-{options.task_id}-{timestamp}-{uuid4().hex}"
+    output = output.resolve()
+    output.mkdir(parents=True, mode=0o750)
     print(f"Output: {output}", flush=True)
-    result = {"task_id": TASK_ID, "split": "dev", "model": options.model or "Codex CLI default"}
+    result = dict(task_id=options.task_id, split="dev", model=options.model or "Codex CLI default",
+                  reasoning_effort=options.reasoning_effort or "Codex CLI default", apps=apps)
     try:
         with tempfile.TemporaryDirectory(prefix="appworld-codex-") as scratch:
-            score = evaluate(options, output, Path(scratch))
+            score = evaluate(options, output, Path(scratch), apps, result)
         result.update(
             status="passed" if score["success"] else "failed",
             passed_checks=len(score["passes"]), total_checks=score["num_tests"],

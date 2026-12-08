@@ -1,0 +1,107 @@
+# MADA 模型部署、OpenCode 调用与 AppWorld 评估
+
+在 MADA 容器中运行以下命令。每个新终端先进入项目目录，并将已安装的 Bun 加入 `PATH`。
+
+```bash
+cd /host/MADA
+export PATH="/host/.local/bin:$PATH"
+```
+
+## 1. 模型部署
+
+如果 MiMo 已部署，先查询模型列表。响应中出现 `MiMo-V2.6-Flash-MOPD` 后，可以直接进入第 2 节。
+
+```bash
+curl -fsS http://127.0.0.1:19000/v1/models | python3 -m json.tool
+```
+
+首次启动服务时，显式指定本机权重目录。脚本默认从 `MADA/models/` 查找权重，当前机器的权重位于 `/host/models/`。
+
+```bash
+export MODEL_PATH=/host/models/MiMo-V2.6-Flash-MOPD
+DRY_RUN=1 ./scripts/deploy/deploy_mimo.sh   # 检查 GPU 和模型路径，打印 vLLM 启动命令
+./scripts/deploy/deploy_mimo.sh              # 在当前终端运行服务
+```
+
+部署默认使用 GPU `0,1,2,3,4,5,6,7`、`TP=8`、`DP=1` 和 `MAX_MODEL_LEN=500000`。可通过 `GPUS`、`TP`、`DP` 调整并行配置，选中的 GPU 数量须等于 `TP × DP`。DFlash 草稿模型默认取自 `$MODEL_PATH/dflash`，可用 `DRAFT_MODEL_PATH` 指定其他目录。保持服务运行，在另一个终端调用 OpenCode。启动日志写入 `scripts/deploy/logs/vllm-mimo-*.log`。[部署脚本](deploy/deploy_mimo.sh)
+
+## 2. OpenCode 调用方式
+
+使用 `scripts/deploy/opencode_mimo.sh` 调用当前仓库的 OpenCode。启动器先访问 `$BASE_URL/models`（默认 `BASE_URL=http://127.0.0.1:19000/v1`），再用 Bun 直接执行 `opencode/packages/opencode/src/index.ts`。OpenCode 通过 `POST /v1/chat/completions` 请求模型。改动本地 harness 后，下次调用就会加载新源码。[OpenCode 启动器](deploy/opencode_mimo.sh)
+
+如果部署时改了 `PORT` 或 `SERVED_MODEL_NAME`，在调用端也设置相应值。连接其他地址时，设置包含 `/v1` 的 `BASE_URL`。
+
+**在终端发送题目和追问**
+
+```bash
+oc=./scripts/deploy/opencode_mimo.sh
+"$oc" run "请记住本轮测试代号 MADA-42。"
+"$oc" run --continue "刚才的测试代号是什么？"
+```
+
+`--continue` 继续最近的会话。同时进行多个对话时，先运行 `"$oc" session list` 查看 ID，再用 `"$oc" run --session "$sid" "继续上一题"` 指定目标会话，其中 `sid` 是选中的完整 ID。若需要交互界面，直接运行 `"$oc"`。
+
+**在 Python 中通过 `Popen` 进行多轮对话**
+
+每轮启动一个 CLI 进程，调用一次 `communicate(prompt)`。它把题目写入标准输入，然后关闭输入并等待进程退出。第一轮的 JSON 事件带有 OpenCode 创建的 `sessionID`，下一轮通过 `--session` 传回该 ID，即可继续使用先前的对话历史。
+
+```python
+import json
+import subprocess
+
+launcher = "/host/MADA/scripts/deploy/opencode_mimo.sh"
+
+def ask(prompt, session_id=None):
+    cmd = [launcher, "run", "--format", "json"]
+    if session_id:
+        cmd.extend(["--session", session_id])
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    stdout, _ = proc.communicate(prompt)
+    if proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, cmd)
+
+    events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    if not events:
+        raise RuntimeError("OpenCode 未返回会话事件")
+    for event in events:
+        if event["type"] == "error":
+            raise RuntimeError(event["error"])
+        if event["type"] == "text":
+            print(event["part"]["text"])
+    return events[0]["sessionID"]
+
+sid = ask("请记住本轮测试代号 MADA-42。")
+ask("刚才的测试代号是什么？", sid)
+```
+
+## 3. AppWorld 评估方式
+
+在模型服务运行时执行以下命令。默认评估 dev 集的 Spotify 任务 `6bdbc26_1`，开放 `supervisor` 和 `spotify` 两个应用。脚本使用容器内的 `/opt/mada/appworld/.venv/bin/python` 和 `MADA/appworld/data/` 中的任务数据。[OpenCode 评测脚本](eva/evaluate_opencode.py)
+
+```bash
+./scripts/eva/evaluate_opencode.py
+```
+
+每次运行评估一道题。可以从 `appworld/data/datasets/<split>.txt` 选择任务，用 `--apps` 指定模型可调用的应用，`supervisor` 始终可用。下面给出了默认任务的显式写法，`--timeout` 的单位为秒。
+
+```bash
+./scripts/eva/evaluate_opencode.py --split dev --task-id 6bdbc26_1 \
+  --apps spotify --model MiMo-V2.6-Flash-MOPD \
+  --base-url http://127.0.0.1:19000/v1 --timeout 900
+```
+
+评测脚本向 AppWorld 环境服务发送 `POST /initialize` 获取题目，把题目和提交要求通过 stdin 交给一次 `opencode run`。模型请求工具时，OpenCode 通过本地 `appworld_eval` MCP 子进程调用 AppWorld 应用 API，并把结果带入同一会话的下一轮。题目要求模型通过 `supervisor__complete_task` 提交答案。OpenCode 正常结束后，脚本保存并关闭环境，再由 AppWorld 官方评分器检查保存后的状态。[任务初始化与评分实现](eva/evaluate_codex.py)
+
+运行开始时，终端会打印本次独立的 `outputs/opencode-<任务ID>-<时间戳>-<随机后缀>/` 目录。退出码 `0` 表示通过，`1` 表示评分未通过，`2` 表示配置或执行出错。
+
+| 要查看的内容 | 本次输出目录中的文件 |
+| --- | --- |
+| 评测状态、通过检查数、工具调用次数 | `result.json` |
+| 发给 OpenCode 的完整题目、提交的答案或最终回复 | `prompt.txt`、`answer.txt` |
+| 会话 ID、模型步骤、工具调用与返回值 | `opencode.jsonl` |
+| 官方逐项评分 | `evaluations/on_only_<任务ID>.json` |
+| CLI、AppWorld 服务与评分日志 | `opencode.stderr.log`、`apis.log`、`environment.log`、`evaluation.log` |
+
+本机已完成的这次 MiMo 评测调用了 7 次工具，两项检查均通过。[单题实测结果](../outputs/opencode-6bdbc26_1-20261208T085710Z-53a01e4a35/result.json)
+
+需要对照 Codex 基线时，可在已配置 Codex CLI 的环境中运行 `./scripts/eva/evaluate_codex.py`。它使用 Codex CLI 的模型配置，评估同一道 dev 题并复用相同的 AppWorld 评分流程。

@@ -1,0 +1,3 @@
+/deploy/logs/
+__pycache__/
+*.pyc

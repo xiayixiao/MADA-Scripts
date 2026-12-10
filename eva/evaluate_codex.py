@@ -188,15 +188,28 @@ def evaluate(options, output, scratch, apps, result):
     return evaluate_task(options.task_id, output, scratch, run_agent)
 
 
-def evaluate_task(task_id, output, scratch, run_agent):
-    """Run one isolated AppWorld task and grade the database saved by the agent."""
-    import requests
-
+def world_root(output, scratch):
     # AppWorld writes experiments/outputs/<experiment>. Route it to this run's output directory.
     root = scratch / "world"
     (root / "experiments").mkdir(parents=True)
     (root / "data").symlink_to(DATA, target_is_directory=True)
     (root / "experiments/outputs").symlink_to(output.parent, target_is_directory=True)
+    return root
+
+
+def task_prompt(instruction):
+    return (
+        "Solve the following simulated AppWorld task using only the appworld_eval MCP tools. "
+        "Submit your concise answer using supervisor__complete_task before you finish.\n\n"
+        + instruction
+    )
+
+
+def run_world(task_id, output, scratch, run_agent):
+    """Run and save a fresh world. Parallel rollouts call this in separate processes."""
+    import requests
+
+    root = world_root(output, scratch)
     workdir = scratch / "agent"
     workdir.mkdir()
     os.environ["APPWORLD_ROOT"] = str(root)
@@ -214,25 +227,31 @@ def evaluate_task(task_id, output, scratch, run_agent):
         }, timeout=120)
         init.raise_for_status()
         instruction = init.json()["output"]["instruction"]
-        prompt = (
-            "Solve the following simulated AppWorld task using only the appworld_eval MCP tools. "
-            "Submit your concise answer using supervisor__complete_task before you finish.\n\n"
-            + instruction
-        )
+        prompt = task_prompt(instruction)
         (output / "prompt.txt").write_text(prompt + "\n", encoding="utf-8")
         print(f"AppWorld task {task_id}: {instruction}", flush=True)
         run_agent(api, root, workdir, prompt)
         http.post(env + "/save", json={"task_id": task_id}, timeout=120).raise_for_status()
         http.post(env + "/close", json={"task_id": task_id}, timeout=30).raise_for_status()
 
+    return root
+
+
+def grade_world(task_id, output, root):
     # Grade the persisted database in a fresh process, after the agent and servers have exited.
     with (output / "evaluation.log").open("w") as log:
         subprocess.run(
             [PYTHON, "-m", "appworld.cli", "evaluate", output.name, "--task-id", task_id, "--root", root],
-            stdout=log, stderr=subprocess.STDOUT, check=True, timeout=120,
+            env={**os.environ, "APPWORLD_ROOT": str(root)}, stdout=log, stderr=subprocess.STDOUT,
+            check=True, timeout=120,
         )
     report = output / "evaluations" / f"on_only_{task_id}.json"
     return json.loads(report.read_text())["individual"][task_id]
+
+
+def evaluate_task(task_id, output, scratch, run_agent):
+    """Run one isolated AppWorld task and grade the database saved by the agent."""
+    return grade_world(task_id, output, run_world(task_id, output, scratch, run_agent))
 
 
 def main():

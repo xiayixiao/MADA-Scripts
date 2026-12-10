@@ -74,6 +74,19 @@ sid = ask("请记住本轮测试代号 MADA-42。")
 ask("刚才的测试代号是什么？", sid)
 ```
 
+**用 Harness² 逐轮提问**
+
+在 `MADA` 下运行。默认使用 `ask_harness.sh` 的三道题，也可以把每轮问题分别作为一个参数传入。
+
+```bash
+./scripts/ask_harness2.sh
+./scripts/ask_harness2.sh "请记住代号 MADA-42。" "刚才的代号是什么？"
+```
+
+脚本沿用 `BASE_URL`、`PORT` 和 `SERVED_MODEL_NAME`。每个问题单独运行一次 Harness²（`agg`，`k=1`），本轮采用的回答打印后才提交下一问。首轮的 `agg1` 建立主会话。后续每轮的 `base1`、`inv1` 和 `dom1` 各自从主会话分支试答，`agg1` 在主会话里续答。[运行入口](ask_harness2.sh)
+
+启动时显示的运行目录中，`conversation.json` 保存已交付的问答和主会话 ID。`runs/ask-oc-agg1/turn-*/summary.json` 分别记录每轮的试跑和采用结果，各候选的回答及事件保存在 `rollouts/ask-oc-agg1/turn-*/`。[逐问执行与会话续接](ask_harness2.py)
+
 ## 3. AppWorld 评估方式
 
 在模型服务运行时执行以下命令。默认评估 dev 集的 Spotify 任务 `6bdbc26_1`，开放 `supervisor` 和 `spotify` 两个应用。脚本使用容器内的 `/opt/mada/appworld/.venv/bin/python` 和 `MADA/appworld/data/` 中的任务数据。[OpenCode 评测脚本](eva/evaluate_opencode.py)
@@ -115,6 +128,18 @@ ask("刚才的测试代号是什么？", sid)
 ```
 
 终端会打印本次 `outputs/opencode-dev-*/` 路径。`summary.json` 随任务完成更新，`<task_id>/` 保存会话、答案和官方评分，`logs/<task_id>.log` 保存运行日志。全部任务结束后，汇总给出任务完成率和场景完成率。一个场景的所有变体都通过才计为完成。执行错误单独列为 `error`，计算完成率时计入总数。退出码 `0` 表示全部通过，`1` 表示有评分未通过，`2` 表示有执行错误。
+
+### 用 Harness² 和 MiMo 评估完整 dev 集
+
+在 `/host/MADA` 下运行以下命令。它与 OpenCode 基线读取同一份 dev 清单，使用相同的模型、题目提示、AppWorld MCP 工具和官方评分器。`--jobs 8` 对齐已有的 OpenCode dev 实验。[Harness² 批量评测入口](eva/evaluate_harness2_dev.py)
+
+```bash
+./scripts/eva/evaluate_harness2_dev.py --jobs 8 --timeout 900
+```
+
+每道题独立运行 Harness² 的一轮并行优化（`agg`，`k=1`）。先执行 `base1`，再根据它的轨迹提出并分别执行 `inv1` 和 `dom1`，最后合成指令并执行 `agg1`。四次执行各有独立的初始 AppWorld 状态和 OpenCode 会话。优化器可以修改 Markdown 指令和技能，答题时只开放 AppWorld MCP。各题独立保存经验，`--timeout` 按每次答题或优化调用计时。官方评分器只检查 `agg1` 保存的状态。[单题实现](eva/evaluate_harness2.py)
+
+批量结果写入 `outputs/harness2-dev-*/summary.json`。每题的 `result.json` 给出采用的候选和官方检查数，`rollouts/<候选>/` 保存该次执行的题目、指令和会话日志，`harness2/` 保存调度记录。优化器回退时，`fallback_stages` 记录对应阶段。若最终候选仍成功完成，就对其保存的状态评分。要单独运行一道题，可执行 `./scripts/eva/evaluate_harness2.py --task-id 6bdbc26_1`。
 
 ### 用 Codex 评估完整 dev 集
 

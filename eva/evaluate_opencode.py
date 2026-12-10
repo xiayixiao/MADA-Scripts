@@ -61,7 +61,8 @@ def read_events(output):
     return len(calls)
 
 
-def run_opencode(api_url, root, workdir, prompt, output, options, apps):
+def run_opencode(api_url, root, workdir, prompt, output, options, apps, *,
+                 instructions=(), opencode_root=None, bun=None):
     # api_url 是本题的 AppWorld 应用 API 地址，options.base_url 是部署的 vLLM 模型地址。
     # OpenCode 按这个命令启动 MCP 子进程，通过标准输入输出与它通信。例如模型选择
     # appworld_eval_spotify__show_artist 时，MCP 子进程向 api_url 查询 Spotify，再把结果回传。
@@ -72,7 +73,7 @@ def run_opencode(api_url, root, workdir, prompt, output, options, apps):
     scratch = workdir.parent
     config = scratch / "opencode.json"
     # --apps 指定开放的应用，supervisor 始终可用。权限规则只允许调用 appworld_eval_* 工具。
-    write_json(config, {
+    tool_config = {
         "enabled_providers": ["mada"],
         "permission": {"*": "deny", SERVER_NAME + "_*": "allow"},
         "mcp": {SERVER_NAME: {
@@ -80,7 +81,10 @@ def run_opencode(api_url, root, workdir, prompt, output, options, apps):
             "environment": {"APPWORLD_ROOT": str(root), "NO_PROXY": "127.0.0.1,localhost",
                             "no_proxy": "127.0.0.1,localhost"},
         }},
-    })
+    }
+    if instructions:
+        tool_config["instructions"] = [str(path) for path in instructions]
+    write_json(config, tool_config)
     # OpenCode 从 OPENCODE_CONFIG 读取上述工具配置。启动器另用 OPENCODE_CONFIG_CONTENT
     # 传入模型配置。每次运行使用独立的临时目录来存放会话、缓存和配置。
     env = {k: v for k, v in os.environ.items() if not k.startswith("OPENCODE_")}
@@ -90,6 +94,10 @@ def run_opencode(api_url, root, workdir, prompt, output, options, apps):
                OPENCODE_DISABLE_PROJECT_CONFIG="1", OPENCODE_DISABLE_DEFAULT_PLUGINS="1",
                OPENCODE_DISABLE_AUTOUPDATE="1", BASE_URL=options.base_url,
                SERVED_MODEL_NAME=options.model, NO_COLOR="1")
+    if opencode_root is not None:
+        env["MADA_OPENCODE_ROOT"] = str(opencode_root)
+    if bun is not None:
+        env["BUN_BIN"] = str(bun)
     mounted_bun = MADA.parent / ".bun/bin/bun"
     if not shutil.which("bun") and mounted_bun.is_file():
         env.setdefault("BUN_BIN", str(mounted_bun))

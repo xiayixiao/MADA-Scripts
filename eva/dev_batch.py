@@ -55,14 +55,14 @@ def save_summary(output, config, tasks):
     return summary
 
 
-def dev_parser(description):
+def dev_parser(description, *, timeout_help="Agent timeout per task in seconds"):
     if Path(sys.prefix) != VENV:
         if not PYTHON.is_file():
             sys.exit(f"AppWorld interpreter missing: {PYTHON}")
         os.execv(PYTHON, [str(PYTHON), *sys.argv])
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--jobs", type=int, default=4, help="Concurrent isolated tasks (default: 4)")
-    parser.add_argument("--timeout", type=int, default=900, help="Agent timeout per task in seconds")
+    parser.add_argument("--timeout", type=int, default=900, help=timeout_help)
     return parser
 
 

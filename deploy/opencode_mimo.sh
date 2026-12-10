@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-pkg="$script_dir/../../opencode/packages/opencode"
+pkg="${MADA_OPENCODE_ROOT:-$script_dir/../../opencode}/packages/opencode"
 base_url="${BASE_URL:-http://127.0.0.1:${PORT:-19000}/v1}"
 model="${SERVED_MODEL_NAME:-MiMo-V2.6-Flash-MOPD}"
 bun_bin="${BUN_BIN:-$(command -v bun || true)}"

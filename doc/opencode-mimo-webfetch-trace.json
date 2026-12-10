@@ -1,0 +1,137 @@
+{
+  "kind": "fresh replay of the first ask_harness.sh question",
+  "start_utc": "2026-12-08T14:18:57+00:00",
+  "question": "你是什么harness框架",
+  "instrumentation": "Local proxy requested return_token_ids on the first main inference. Only tool-call markup, tool deltas, visible text and selected metadata are retained. Discovery and title requests excluded.",
+  "main_requests": [
+    {
+      "roles": [
+        "system",
+        "user"
+      ],
+      "rule_present_in_system": true,
+      "tool_choice": "auto",
+      "offered_tools": [
+        "bash",
+        "read",
+        "glob",
+        "grep",
+        "edit",
+        "write",
+        "task",
+        "webfetch",
+        "todowrite",
+        "skill"
+      ],
+      "sse_tool_chunks": [
+        [
+          {
+            "id": "chatcmpl-tool-93d1e648fb4b7e97",
+            "type": "function",
+            "index": 0,
+            "function": {
+              "name": "webfetch",
+              "arguments": "{\"url\": \"https://"
+            }
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "function": {
+              "arguments": "opencode.ai"
+            }
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "function": {
+              "arguments": "\", \"format\": \"markdown\"}"
+            }
+          }
+        ]
+      ],
+      "sse_finish": [
+        "tool_calls"
+      ],
+      "visible_content": "",
+      "tool_messages": [],
+      "tool_markup": "<tool_call><function=webfetch><parameter=url>https://opencode.ai</parameter><parameter=format>markdown</parameter></function></tool_call>",
+      "generated_token_id_count": 94
+    },
+    {
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "tool"
+      ],
+      "rule_present_in_system": true,
+      "tool_choice": "auto",
+      "offered_tools": [
+        "bash",
+        "read",
+        "glob",
+        "grep",
+        "edit",
+        "write",
+        "task",
+        "webfetch",
+        "todowrite",
+        "skill"
+      ],
+      "sse_tool_chunks": [],
+      "sse_finish": [
+        "stop"
+      ],
+      "visible_content": "我是 **OpenCode**（https://opencode.ai），一个开源的编码 agent harness/框架。\n\n- 通过 SDK/CLI 驱动 LLM（你用的是 `mada/MiMo-V2.6-Flash-MOPD`）\n- 提供工具调用循环：文件读写、bash、搜索、子 agent、任务管理等\n- 支持 200+ 模型提供方、MCP、插件、自定义 agent/skill/命令、权限控制\n- 运行形态：桌面端、终端 TUI、移动端、SDK\n\n更详见 https://opencode.ai/docs 。",
+      "tool_messages": [
+        {
+          "tool_call_id": "chatcmpl-tool-93d1e648fb4b7e97",
+          "chars": 6916
+        }
+      ]
+    }
+  ],
+  "opencode_events": [
+    {
+      "event": "tool_use",
+      "callID": "chatcmpl-tool-93d1e648fb4b7e97",
+      "tool": "webfetch",
+      "input": {
+        "url": "https://opencode.ai",
+        "format": "markdown"
+      },
+      "status": "completed",
+      "output_chars": 6916
+    },
+    {
+      "event": "step_finish",
+      "reason": "tool-calls"
+    },
+    {
+      "event": "text",
+      "text": "我是 **OpenCode**（https://opencode.ai），一个开源的编码 agent harness/框架。\n\n- 通过 SDK/CLI 驱动 LLM（你用的是 `mada/MiMo-V2.6-Flash-MOPD`）\n- 提供工具调用循环：文件读写、bash、搜索、子 agent、任务管理等\n- 支持 200+ 模型提供方、MCP、插件、自定义 agent/skill/命令、权限控制\n- 运行形态：桌面端、终端 TUI、移动端、SDK\n\n更详见 https://opencode.ai/docs 。"
+    },
+    {
+      "event": "step_finish",
+      "reason": "stop"
+    }
+  ],
+  "cli_exit": 0,
+  "original_capture_comparison": {
+    "source": "opencode-trace-ask-harness.html, first question, HTTP #3 and #4",
+    "first_request_finish": "tool_calls",
+    "first_request_visible_text": "",
+    "tool_call_id": "chatcmpl-tool-90978831415f4e98",
+    "tool": "webfetch",
+    "arguments": {
+      "url": "https://opencode.ai",
+      "format": "markdown"
+    },
+    "result_chars": 6916,
+    "followup_finish": "stop",
+    "note": "The historical recorder kept the CLI tool record and finish reason, without original token IDs or individual tool-call deltas."
+  }
+}
